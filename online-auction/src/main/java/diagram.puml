@@ -1,0 +1,250 @@
+@startuml
+!theme plain
+skinparam classAttributeIconSize 0
+hide empty members
+
+' ========================= ENUMS =========================
+enum Role {
+    BIDDER
+    SELLER
+    ADMIN
+}
+
+enum AuctionStatus {
+    OPEN
+    RUNNING
+    FINISHED
+    PAID
+    CANCELED
+}
+
+enum ItemStatus {
+    DRAFT
+    APPROVED
+    IN_AUCTION
+    SOLD
+    CANCELLED
+}
+
+' ========================= ABSTRACT CLASSES =========================
+abstract class Entity {
+    # id: String {final}
+    # createdAt: LocalDateTime {final}
+    # updatedAt: LocalDateTime
+    + getId(): String
+    + getCreatedAt(): LocalDateTime
+    + getUpdatedAt(): LocalDateTime
+    + setUpdatedAt(LocalDateTime): void
+}
+
+abstract class User {
+    # username: String
+    # password: String
+    # email: String
+    # fullName: String
+    # role: Role
+    + login(password: String): boolean
+    + getRole(): Role
+}
+
+abstract class Item {
+    # name: String
+    # description: String
+    # startingPrice: BigDecimal
+    # currentPrice: BigDecimal
+    # seller: Seller
+    # status: ItemStatus
+    # images: List<String>
+    + getStartingPrice(): BigDecimal
+    + getCurrentPrice(): BigDecimal
+    + setCurrentPrice(BigDecimal): void
+    + getSeller(): Seller
+    + getStatus(): ItemStatus
+    + setStatus(ItemStatus): void
+    + getDisplayInfo(): String   <<abstract>>
+}
+
+' ========================= CONCRETE USER CLASSES =========================
+class Bidder {
+    - balance: BigDecimal
+    - autoBidEnabled: boolean
+    - maxAutoBid: BigDecimal
+    - autoBidIncrement: BigDecimal
+    - observedAuctions: List<Auction>
+    + placeBid(auction: Auction, amount: BigDecimal): boolean
+    + updateBalance(amount: BigDecimal): void
+    + enableAutoBid(max: BigDecimal, increment: BigDecimal): void
+    + disableAutoBid(): void
+    + update(Auction auction, BidTransaction newBid): void
+}
+
+class Seller {
+    - listedItems: List<Item>
+    - rating: double
+    + createItem(item: Item): void
+    + updateItem(item: Item): void
+    + cancelAuction(auction: Auction): boolean
+}
+
+class Admin {
+    - permissions: List<String>
+    + approveItem(item: Item): void
+    + suspendUser(user: User): void
+    + viewAllAuctions(): List<Auction>
+    + resolveDispute(transaction: BidTransaction): void
+}
+
+' ========================= CONCRETE ITEM CLASSES =========================
+class Electronics {
+    - brand: String
+    - model: String
+    - warrantyMonths: int
+    + getDisplayInfo(): String
+}
+
+class Art {
+    - artist: String
+    - medium: String
+    - yearCreated: int
+    + getDisplayInfo(): String
+}
+
+class Vehicle {
+    - make: String
+    - model: String
+    - year: int
+    - mileage: int
+    + getDisplayInfo(): String
+}
+
+' ========================= CORE AUCTION CLASSES =========================
+class Auction {
+    - id: String
+    - item: Item
+    - startTime: LocalDateTime
+    - endTime: LocalDateTime
+    - status: AuctionStatus
+    - currentHighestBid: BidTransaction
+    - bids: List<BidTransaction>
+    - observers: List<BidObserver>
+    - lock: ReentrantLock
+    + startAuction(): void
+    + placeBid(bidder: Bidder, amount: BigDecimal): boolean
+    + extendEndTime(extraSeconds: int): void
+    + finishAuction(): void
+    + attach(observer: BidObserver): void
+    + detach(observer: BidObserver): void
+    - notifyObservers(bid: BidTransaction): void
+}
+
+class BidTransaction {
+    - id: String
+    - bidder: Bidder
+    - auction: Auction
+    - amount: BigDecimal
+    - timestamp: LocalDateTime
+    + getAmount(): BigDecimal
+    + getBidder(): Bidder
+    + getTimestamp(): LocalDateTime
+}
+
+' ========================= OBSERVER PATTERN =========================
+interface BidObserver {
+    + update(auction: Auction, newBid: BidTransaction): void
+}
+
+' ========================= FACTORY PATTERN =========================
+interface ItemFactory {
+    + createItem(type: String, data: Map<String, Object>): Item
+}
+
+class ElectronicsFactory {
+    + createItem(type: String, data: Map<String, Object>): Item
+}
+
+class ArtFactory {
+    + createItem(type: String, data: Map<String, Object>): Item
+}
+
+class VehicleFactory {
+    + createItem(type: String, data: Map<String, Object>): Item
+}
+
+class ItemFactoryProvider {
+    - {static} factories: Map<String, ItemFactory>
+    + {static} getFactory(itemType: String): ItemFactory
+}
+
+' ========================= SINGLETON PATTERN =========================
+class AuctionManager {
+    - {static} instance: AuctionManager
+    - activeAuctions: Map<String, Auction>
+    - auctionLock: ReentrantReadWriteLock
+    - AuctionManager()
+    + {static} getInstance(): AuctionManager
+    + registerAuction(auction: Auction): void
+    + getAuction(id: String): Auction
+    + getAllActiveAuctions(): List<Auction>
+    + processAutoBids(auction: Auction): void
+}
+
+' ========================= RELATIONSHIPS =========================
+Entity <|-- User
+Entity <|-- Item
+Entity <|-- Auction
+Entity <|-- BidTransaction
+
+User <|-- Bidder
+User <|-- Seller
+User <|-- Admin
+
+Item <|-- Electronics
+Item <|-- Art
+Item <|-- Vehicle
+
+Bidder ..|> BidObserver
+
+Auction "1" *-- "many" BidTransaction
+Auction "1" -- "1" Item
+Auction "1" -- "many" BidObserver : observers
+Auction "1" -- "1" AuctionManager : managed by
+
+Seller "1" -- "many" Item : lists
+Bidder "1" -- "many" BidTransaction : places
+
+ItemFactory <|.. ElectronicsFactory
+ItemFactory <|.. ArtFactory
+ItemFactory <|.. VehicleFactory
+
+ItemFactoryProvider ..> ElectronicsFactory : uses
+ItemFactoryProvider ..> ArtFactory : uses
+ItemFactoryProvider ..> VehicleFactory : uses
+
+AuctionManager "1" -- "0..*" Auction : manages
+
+' ========================= NOTES =========================
+note top of AuctionManager
+  << Singleton >>
+  Thread-safe manager for all auctions.
+  Uses ReentrantReadWriteLock for concurrency.
+end note
+
+note top of Auction
+  << Subject in Observer Pattern >>
+  Manages bidding process with thread safety
+  (ReentrantLock for critical sections).
+end note
+
+note top of Bidder
+  << Observer >>
+  Receives real-time updates when a new bid
+  is placed in observed auctions.
+end note
+
+note top of ItemFactoryProvider
+  << Factory Method Pattern >>
+  Provides appropriate factory based on item type.
+  Returns concrete Item instances.
+end note
+
+@enduml
